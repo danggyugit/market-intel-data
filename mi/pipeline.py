@@ -18,7 +18,8 @@ from mi.analytics.liquidity import build_liquidity
 from mi.analytics.macro import build_macro
 from mi.analytics.markets import build_markets
 from mi.analytics.overheat import build_overheat
-from mi.collectors import fred, universe, yahoo
+from mi.analytics.universe import build_members
+from mi.collectors import fred, listings, universe, yahoo
 from mi.config import DATA_DIR, MARKET_TICKERS, unique_fred_ids
 from mi.io import now_iso, write_json
 
@@ -26,7 +27,12 @@ logger = logging.getLogger("mi.pipeline")
 
 # FRED series used by analytics but not shown as macro cards.
 EXTRA_FRED_IDS = ["SP500", "NCBEILQ027S", "GDP"]
-UNIVERSE_START = "2013-01-01"
+UNIVERSE_START = "2013-01-01"   # core: long history for score percentiles
+EXTENDED_START = "2023-06-01"   # extended: enough for 200-day MA and 52-week highs
+
+# Fields written to universe.json (yahoo symbol is derivable from ticker).
+MEMBER_FIELDS = ("ticker", "name", "tier", "index", "sector", "industry", "sector_source",
+                 "exchange", "is_adr", "cik", "sic", "price", "dollar_volume_m")
 
 
 def run(skip_universe: bool = False) -> int:
@@ -46,6 +52,8 @@ def run(skip_universe: bool = False) -> int:
 
     members: list[dict] | None = None
     uni: pd.DataFrame | None = None
+    all_members: list[dict] | None = None
+    all_close: pd.DataFrame | None = None
     if not skip_universe:
         try:
             members, uni_stale = universe.load()
@@ -55,18 +63,38 @@ def run(skip_universe: bool = False) -> int:
         except Exception as e:  # noqa: BLE001 — breadth is optional for overheat
             logger.exception("universe collection failed")
             sources["universe"] = {"stale": True, "error": str(e)}
+        if members:
+            try:
+                rows, lst_stale = listings.load_listings()
+                new_ciks = listings.attach_sic(rows)
+                symbols = list(dict.fromkeys([r["yahoo"] for r in members] + [r["yahoo"] for r in rows]))
+                px, ext_stale = yahoo.panels("extended", symbols, start=EXTENDED_START, fields=("Close", "Volume"))
+                all_members = build_members(members, rows, px["Close"], px["Volume"])
+                keep = [m["yahoo"] for m in all_members if m["yahoo"] in px["Close"].columns]
+                all_close = px["Close"][keep]
+                sources["extended"] = {
+                    "stale": lst_stale or ext_stale, "listings": len(rows), "new_sic_lookups": new_ciks,
+                    "members": len(all_members),
+                    "extended_only": sum(1 for m in all_members if m["tier"] == "extended"),
+                }
+            except Exception as e:  # noqa: BLE001 — extended tier is optional
+                logger.exception("extended universe failed")
+                sources["extended"] = {"stale": True, "error": str(e)}
 
     # ── build ───────────────────────────────────────────────
     jobs: dict[str, Callable[[], dict]] = {
         "macro": lambda: build_macro(raw, stale),
         "liquidity": lambda: build_liquidity(raw),
         "markets": lambda: build_markets(mk, mk_stale),
-        "overheat": lambda: build_overheat(mk, raw, uni, members),
+        "overheat": lambda: build_overheat(mk, raw, uni, members, all_close, all_members),
     }
-    if members:
+    if all_members:
         jobs["universe"] = lambda: {
-            "count": len(members),
-            "members": [{k: r[k] for k in ("ticker", "name", "sector", "sub_industry", "index")} for r in members],
+            "count": len(all_members),
+            "core": sum(1 for m in all_members if m["tier"] == "core"),
+            "extended": sum(1 for m in all_members if m["tier"] == "extended"),
+            "filter": "extended: 주가 $5 이상, 20일 중앙 거래대금 $100만 이상, SPAC 제외. 섹터는 SEC SIC 코드로 근사",
+            "members": [{k: m.get(k) for k in MEMBER_FIELDS} for m in all_members],
         }
 
     job_status: dict[str, dict] = {}

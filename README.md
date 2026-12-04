@@ -13,8 +13,8 @@
 | `macro.json` | 금리·물가·고용·경기·유동성·신용·정책불확실성 카드 31개 (최신값, 직전 대비, 1년 대비, 10년 백분위, 5년 이력) | FRED |
 | `liquidity.json` | 유동성 종합 점수(0~100)·국면, 요인 7개, 순유동성(연준 자산 − TGA − 역레포) 이력 + S&P 500 겹쳐보기 | FRED |
 | `markets.json` | 지수·VIX·원자재 8종·환율·섹터 ETF 11개·스타일 ETF 카드 (1일~1년·연초 대비 수익률, 52주 고저, 5년 주간 이력) | Yahoo |
-| `overheat.json` | 과열 종합 점수(0~100)·단계, 지표 9개, S&P 1500 시장 폭(200/50일선 위 비율, 신고가−신저가, 섹터별) | Yahoo · FRED |
-| `universe.json` | S&P 1500 구성 종목, GICS 섹터·세부 산업 (온톨로지 기초) | Wikipedia |
+| `overheat.json` | 과열 종합 점수(0~100)·단계, 지표 9개, 시장 폭(200/50일선 위 비율, 신고가−신저가, 섹터별): S&P 1500(`breadth`)과 미국 전체(`breadth_all`) | Yahoo · FRED |
+| `universe.json` | 2단 유니버스: core(S&P 1500, GICS) + extended(미국 상장 보통주·ADR 중 유동성 필터 통과, SEC SIC로 섹터 근사). 온톨로지 기초 | Wikipedia · Nasdaq Trader · SEC |
 | `_manifest.json` | 실행 시각, 작업별 성공 여부, 시리즈별 최신 날짜와 stale 여부 | — |
 
 웹에서 읽는 주소:
@@ -54,11 +54,20 @@ NFCI는 이미 표준화된 지수라 정규분포로 환산합니다.
 
 시장 폭은 현재 구성 종목 기준이라 과거 이력에 생존 편향이 있습니다.
 
+### 2단 유니버스
+| 구분 | 대상 | 섹터 | 용도 |
+|---|---|---|---|
+| core | S&P 500·400·600 (약 1,500) | GICS (위키피디아) | 과열 점수 등 일관된 이력이 필요한 지표 |
+| extended | 나머지 미국 상장 보통주·ADR 중 주가 $5 이상, 20일 중앙 거래대금 $100만 이상 (SPAC 제외) | SEC SIC 코드 → 11개 GICS 섹터로 근사 | 시장 전체 폭, 온톨로지 종목 노드, 스크리닝 |
+
+extended는 상장폐지 종목 이력이 없어 과거 데이터의 생존 편향이 크므로 점수 계산에는 쓰지 않습니다.
+SIC 코드는 회사별로 한 번만 조회해 캐시합니다 (첫 실행 약 5,500건, 이후 신규 상장만).
+
 ## 로컬 실행
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m mi.pipeline     # data/*.json 생성 (첫 실행은 S&P 1500 이력 다운로드로 수십 분, 이후 수 분)
+.venv/bin/python -m mi.pipeline     # data/*.json 생성 (첫 실행은 가격 이력·SEC 산업코드 수집으로 30분 안팎, 이후 매일 5~10분)
 .venv/bin/python -m mi.pipeline --skip-universe   # 시장 폭 제외 빠른 실행
 .venv/bin/python -m pytest -q       # 오프라인 테스트
 ```

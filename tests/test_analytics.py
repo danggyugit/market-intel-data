@@ -136,3 +136,67 @@ def test_overheat_levels() -> None:
     assert oh.level(85)[1] == "극단적 과열"
     assert oh.level(50)[1] == "다소 뜨거움"
     assert oh.level(5)[1] == "공포"
+
+
+# ── two-tier universe ───────────────────────────────────────
+
+from mi.analytics.sectors import sector_from_sic  # noqa: E402
+from mi.analytics.universe import build_members  # noqa: E402
+from mi.collectors.listings import _clean  # noqa: E402
+
+
+@pytest.mark.parametrize("sic,sector", [
+    ("3674", "Information Technology"),   # semiconductors
+    ("2834", "Health Care"),              # pharma
+    ("6798", "Real Estate"),              # REIT
+    ("6022", "Financials"),               # state banks
+    ("1311", "Energy"),                   # crude petroleum
+    ("3711", "Consumer Discretionary"),   # motor vehicles
+    ("7372", "Information Technology"),   # prepackaged software
+    ("4911", "Utilities"),
+    ("5411", "Consumer Staples"),         # grocery stores
+    (None, None),
+    ("9999", None),
+])
+def test_sector_from_sic(sic: str | None, sector: str | None) -> None:
+    assert sector_from_sic(sic) == sector
+
+
+def test_listing_clean_drops_non_common() -> None:
+    df = pd.DataFrame({
+        "ticker": ["AAA", "AAAW", "BBB.U", "CCC$A", "DDD", "EEE"],
+        "name": ["AAA Inc. - Common Stock", "AAA Inc. - Warrant", "BBB Units", "CCC 6.5% Preferred",
+                 "DDD Acquisition Corp - Class A", "EEE Ltd American Depositary Shares"],
+        "exchange": ["NASDAQ"] * 6,
+    })
+    out = _clean(df)
+    assert list(out["ticker"]) == ["AAA", "EEE"]
+    assert bool(out.loc[out["ticker"] == "EEE", "is_adr"].iloc[0])
+
+
+def test_build_members_tiers_and_filter() -> None:
+    idx = pd.bdate_range("2026-01-01", periods=30)
+    close = pd.DataFrame({"CORE": 50.0, "LIQ": 20.0, "PENNY": 2.0, "THIN": 30.0}, index=idx)
+    vol = pd.DataFrame({"CORE": 1e6, "LIQ": 1e6, "PENNY": 1e8, "THIN": 100.0}, index=idx)
+    core = [{"ticker": "CORE", "yahoo": "CORE", "name": "Core", "sector": "Energy", "sub_industry": "Oil", "index": "sp500"}]
+    lst = [
+        {"ticker": t, "yahoo": t, "name": t, "exchange": "NYSE", "is_adr": False, "cik": 1, "sic": "3674", "sic_desc": "Semis"}
+        for t in ("CORE", "LIQ", "PENNY", "THIN")
+    ]
+    m = {x["ticker"]: x for x in build_members(core, lst, close, vol)}
+    assert set(m) == {"CORE", "LIQ"}
+    assert m["CORE"]["tier"] == "core" and m["CORE"]["sector"] == "Energy"
+    assert m["LIQ"]["tier"] == "extended" and m["LIQ"]["sector"] == "Information Technology"
+
+
+def test_funds_dropped_bdcs_financials() -> None:
+    idx = pd.bdate_range("2026-01-01", periods=30)
+    close = pd.DataFrame({"BDC": 20.0, "CEF": 12.0}, index=idx)
+    vol = pd.DataFrame({"BDC": 1e6, "CEF": 1e6}, index=idx)
+    lst = [
+        {"ticker": "BDC", "yahoo": "BDC", "name": "Ares Capital Corporation - Closed End Fund", "exchange": "NASDAQ", "cik": 1, "sic": None},
+        {"ticker": "CEF", "yahoo": "CEF", "name": "Nuveen Quality Municipal Income Fund", "exchange": "NYSE", "cik": 2, "sic": None},
+    ]
+    m = {x["ticker"]: x for x in build_members([], lst, close, vol)}
+    assert set(m) == {"BDC"} and m["BDC"]["sector"] == "Financials"
+    assert sector_from_sic("3559") == "Information Technology"

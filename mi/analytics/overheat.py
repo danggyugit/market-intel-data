@@ -164,8 +164,13 @@ def _signal(score: float | None) -> str:
 
 
 def build_overheat(mk: pd.DataFrame, fred: dict[str, pd.Series], universe_closes: pd.DataFrame | None,
-                   universe: list[dict] | None) -> dict:
-    """Assemble ``data/overheat.json``."""
+                   universe: list[dict] | None, all_closes: pd.DataFrame | None = None,
+                   all_members: list[dict] | None = None) -> dict:
+    """Assemble ``data/overheat.json``.
+
+    ``universe_*`` is the core S&P 1500 (feeds the score). ``all_*`` is the
+    liquidity-filtered whole market (display only: ``breadth_all``).
+    """
     br = breadth(universe_closes) if universe_closes is not None and not universe_closes.empty else None
     daily = component_panel(mk, fred, br)
     scores = score_panel(daily)
@@ -214,11 +219,18 @@ def build_overheat(mk: pd.DataFrame, fred: dict[str, pd.Series], universe_closes
                   "80↑ 극단적 과열, 65~80 과열, 50~65 다소 뜨거움, 35~50 중립, 20~35 냉각, 20↓ 공포.",
     }
     if br is not None:
-        out["breadth"] = _breadth_payload(br, universe_closes, universe)
+        out["breadth"] = _breadth_payload(br, universe_closes, universe,
+                                          "현재 S&P 1500 구성 종목 기준 (과거 이력은 생존 편향으로 다소 높게 나옴)")
+    if all_closes is not None and not all_closes.empty:
+        br_all = breadth(all_closes)
+        if br_all.dropna().shape[0]:
+            out["breadth_all"] = _breadth_payload(
+                br_all, all_closes, all_members,
+                "미국 상장 보통주 전체 중 주가 $5 이상·일평균 거래대금 $100만 이상 종목 기준 (점수에는 미반영)")
     return out
 
 
-def _breadth_payload(br: pd.DataFrame, u: pd.DataFrame, universe: list[dict] | None) -> dict:
+def _breadth_payload(br: pd.DataFrame, u: pd.DataFrame, universe: list[dict] | None, note: str) -> dict:
     last = br.dropna().iloc[-1]
     recent = br.loc[br.index[-1] - pd.DateOffset(years=5):].resample(WEEK).last()
     payload = {
@@ -228,7 +240,7 @@ def _breadth_payload(br: pd.DataFrame, u: pd.DataFrame, universe: list[dict] | N
         "above50": round(float(last["above50"]), 1),
         "net_highs": round(float(last["net_highs"]), 1),
         "history": {k: series_points(recent[k], 1) for k in ("above200", "above50", "net_highs")},
-        "note": "현재 S&P 1500 구성 종목 기준 (과거 이력은 생존 편향으로 다소 높게 나옴)",
+        "note": note,
     }
     if universe:
         sector_of = {r["yahoo"]: r["sector"] for r in universe}
