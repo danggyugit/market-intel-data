@@ -14,6 +14,8 @@ from collections.abc import Callable
 
 import pandas as pd
 
+from mi.analytics import liquidity, overheat
+from mi.analytics.analogs import build_regime
 from mi.analytics.liquidity import build_liquidity
 from mi.analytics.macro import build_macro
 from mi.analytics.factors import factor_panel
@@ -29,7 +31,8 @@ logger = logging.getLogger("mi.pipeline")
 
 # FRED series used by analytics but not shown as macro cards.
 EXTRA_FRED_IDS = ["SP500", "NCBEILQ027S", "GDP"]
-UNIVERSE_START = "2013-01-01"   # core: long history for score percentiles
+UNIVERSE_START = "2005-01-01"   # core: long history for percentiles and regime analogs
+UNIVERSE_PANEL = "universe_long"  # cache name (the 2013+ "universe" panel is retired)
 EXTENDED_START = "2023-06-01"   # extended: enough for 200-day MA and 52-week highs
 
 # Fields written to universe.json (yahoo symbol is derivable from ticker).
@@ -67,7 +70,7 @@ def run(skip_universe: bool = False) -> int:
     if not skip_universe:
         try:
             members, uni_stale = universe.load()
-            uni, px_stale = yahoo.closes("universe", [r["yahoo"] for r in members], start=UNIVERSE_START)
+            uni, px_stale = yahoo.closes(UNIVERSE_PANEL, [r["yahoo"] for r in members], start=UNIVERSE_START)
             sources["universe"] = {"stale": uni_stale or px_stale, "members": len(members),
                                    "last_date": None if uni.empty else uni.index[-1]}
         except Exception as e:  # noqa: BLE001 — breadth is optional for overheat
@@ -98,6 +101,14 @@ def run(skip_universe: bool = False) -> int:
         "markets": lambda: build_markets(mk, mk_stale),
         "overheat": lambda: build_overheat(mk, raw, uni, members, all_close, all_members),
     }
+    def _regime() -> dict:
+        liq = liquidity.composite(liquidity.score_panel(liquidity.component_panel(raw)))
+        br = overheat.breadth(uni) if uni is not None and not uni.empty else None
+        heat = overheat.composite(overheat.score_panel(overheat.component_panel(mk, raw, br)))
+        return build_regime(mk, raw, gpr_data.ma7 if gpr_data else None, liq, heat,
+                            core_close=uni, members=all_members or members)
+
+    jobs["regime"] = _regime
     if all_members:
         jobs["universe"] = lambda: {
             "count": len(all_members),

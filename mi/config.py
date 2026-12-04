@@ -131,6 +131,7 @@ MARKET_GROUPS: dict[str, str] = {
     "sector": "섹터 ETF",
     "style": "스타일",
     "crypto": "가상자산",
+    "bond": "채권",
 }
 
 MARKET_TICKERS: tuple[Ticker, ...] = (
@@ -171,4 +172,5 @@ MARKET_TICKERS: tuple[Ticker, ...] = (
     Ticker("ivw", "IVW", "S&P 500 성장 (IVW)", "style"),
     Ticker("mtum", "MTUM", "모멘텀 (MTUM)", "style"),
     Ticker("btc", "BTC-USD", "비트코인", "crypto", "$"),
+    Ticker("tlt", "TLT", "미 장기국채 (TLT)", "bond", "$"),
 )
