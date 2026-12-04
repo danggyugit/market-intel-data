@@ -16,11 +16,12 @@ import pandas as pd
 
 from mi.analytics.liquidity import build_liquidity
 from mi.analytics.macro import build_macro
+from mi.analytics.factors import factor_panel
 from mi.analytics.markets import build_markets
 from mi.analytics.ontology import build_ontology
 from mi.analytics.overheat import build_overheat
 from mi.analytics.universe import build_members
-from mi.collectors import fred, listings, universe, yahoo
+from mi.collectors import fred, gpr, listings, universe, yahoo
 from mi.config import DATA_DIR, MARKET_TICKERS, unique_fred_ids
 from mi.io import now_iso, write_json
 
@@ -50,6 +51,14 @@ def run(skip_universe: bool = False) -> int:
 
     mk, mk_stale = yahoo.closes("markets", [t.symbol for t in MARKET_TICKERS])
     sources["yahoo_markets"] = {"stale": mk_stale, "last_date": None if mk.empty else mk.index[-1]}
+
+    gpr_data = None
+    try:
+        gpr_data = gpr.load()
+        sources["gpr"] = {"stale": gpr_data.stale, "last_date": gpr_data.daily.index[-1]}
+    except Exception as e:  # noqa: BLE001 — geopolitical factor is optional
+        logger.exception("GPR collection failed")
+        sources["gpr"] = {"stale": True, "error": str(e)}
 
     members: list[dict] | None = None
     uni: pd.DataFrame | None = None
@@ -101,7 +110,14 @@ def run(skip_universe: bool = False) -> int:
     # Multi-file jobs: each returns {file_stem: payload} written under data/<job>/.
     multi: dict[str, Callable[[], dict[str, dict]]] = {}
     if all_members and all_close is not None:
-        multi["ontology"] = lambda: build_ontology(mk, raw, all_members, all_close)
+        multi["ontology"] = lambda: build_ontology(
+            mk,
+            factor_panel(mk, raw, gpr_data.ma7 if gpr_data else None),
+            all_members,
+            all_close,
+            core_close=uni,
+            gpr_events=gpr_data.events if gpr_data else None,
+        )
 
     job_status: dict[str, dict] = {}
     for name, build in jobs.items():

@@ -4,3 +4,4 @@ requests>=2.31
 lxml>=5.0
 numpy>=1.26
 pytest>=8
+xlrd>=2.0
