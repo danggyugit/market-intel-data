@@ -32,7 +32,7 @@ mi/
 ├── io.py                # 원자적 JSON 쓰기, 크기 경고, NaN 처리
 ├── pipeline.py          # 일일 진입점: python -m mi.pipeline
 ├── collectors/          # 외부 소스별 수집기 (fred, yahoo, universe=S&P1500, listings=전체 상장+SEC SIC)
-└── analytics/           # 지표 계산 (macro, liquidity, markets, overheat, universe=2단 구성, sectors=SIC→GICS)
+└── analytics/           # 지표 계산 (macro, liquidity, markets, overheat, universe=2단 구성, sectors=SIC→GICS, ontology=요인 민감도·그래프)
 scripts/
 ├── run_daily.sh         # launchd가 호출: pull → pipeline → commit → push
 ├── install_mac.sh       # 맥북 1회 설치

@@ -15,6 +15,8 @@
 | `markets.json` | 지수·VIX·원자재 8종·환율·섹터 ETF 11개·스타일 ETF 카드 (1일~1년·연초 대비 수익률, 52주 고저, 5년 주간 이력) | Yahoo |
 | `overheat.json` | 과열 종합 점수(0~100)·단계, 지표 9개, 시장 폭(200/50일선 위 비율, 신고가−신저가, 섹터별): S&P 1500(`breadth`)과 미국 전체(`breadth_all`) | Yahoo · FRED |
 | `universe.json` | 2단 유니버스: core(S&P 1500, GICS) + extended(미국 상장 보통주·ADR 중 유동성 필터 통과, SEC SIC로 섹터 근사). 온톨로지 기초 | Wikipedia · Nasdaq Trader · SEC |
+| `ontology/graph.json` | 온톨로지 그래프: 요인·섹터·산업·지수 노드 + PART_OF, 섹터 SENSITIVE_TO 엣지 (종목 노드 속성은 `universe.json`) | 계산 |
+| `ontology/exposures.json` | 섹터 ETF·종목별 요인 민감도(베타·t값·R²) + 시장 중립 동조 종목(peers) | 계산 |
 | `_manifest.json` | 실행 시각, 작업별 성공 여부, 시리즈별 최신 날짜와 stale 여부 | — |
 
 웹에서 읽는 주소:
@@ -63,6 +65,23 @@ NFCI는 이미 표준화된 지수라 정규분포로 환산합니다.
 extended는 상장폐지 종목 이력이 없어 과거 데이터의 생존 편향이 크므로 점수 계산에는 쓰지 않습니다.
 SIC 코드는 회사별로 한 번만 조회해 캐시합니다 (첫 실행 약 5,500건, 이후 신규 상장만).
 
+## 온톨로지
+
+| 노드 | 설명 |
+|---|---|
+| Factor | 시장(S&P 500), 미 국채 10년 금리(bp), 달러 인덱스, WTI, 구리, 금, 회사채 스프레드 BAA10Y(bp) |
+| Sector / Industry / Index | GICS 11개 섹터, 산업(GICS 세부산업 또는 SIC 설명), S&P 500·400·600 |
+| Stock | 2단 유니버스 전 종목 — 속성은 `universe.json`에서 조인 |
+
+| 엣지 | 계산 |
+|---|---|
+| PART_OF · BELONGS_TO · MEMBER_OF | 산업→섹터, 종목→산업, 종목→지수 (분류 체계) |
+| SENSITIVE_TO | 최근 104주 주간 수익률을 `r = a + b_mkt·SPX + Σ b_k·Δ요인_k`로 회귀. 요인 베타는 시장을 고정한 순수 민감도, \|t\| ≥ 2만 연결 |
+| MOVES_WITH | 시장 베타를 뺀 잔차 수익률 상관 상위 5개 (상관 ≥ 0.35) |
+
+기대 인플레이션(BEI)은 10년 금리와 거의 공선이라 베타가 불안정해서 제외했습니다.
+웹의 충격 시뮬레이터는 `Σ 베타 × 충격`의 선형 근사입니다.
+
 ## 로컬 실행
 
 ```bash
@@ -78,7 +97,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 |---|---|---|
 | 1 | 수집 골격, FRED 매크로 확장, 유동성 종합 점수, launchd | ✅ |
 | 2 | 원자재·VIX·S&P 1500 과열 지표 (yfinance, 맥북) + 과열 종합 점수 | ✅ |
-| 3 | aiquantlab-web `/intel` 대시보드 한판 | |
-| 4 | 온톨로지: 노드/엣지, 매크로→섹터 민감도, `/ontology` 그래프·충격 시뮬레이션 | |
+| 3 | aiquantlab-web `/intel` 대시보드 한판 | ✅ |
+| 4 | 온톨로지: 노드/엣지, 매크로→섹터 민감도, `/ontology` 그래프·충격 시뮬레이션 | ✅ |
 | 5 | 정치·뉴스: EPU·GPR·GDELT + Claude Code 헤드리스 분류 | |
 | 6 | SEC 공시에서 공급망·경쟁 관계 추출 (헤드리스), 백테스트 연동 | |

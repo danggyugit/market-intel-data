@@ -17,6 +17,7 @@ import pandas as pd
 from mi.analytics.liquidity import build_liquidity
 from mi.analytics.macro import build_macro
 from mi.analytics.markets import build_markets
+from mi.analytics.ontology import build_ontology
 from mi.analytics.overheat import build_overheat
 from mi.analytics.universe import build_members
 from mi.collectors import fred, listings, universe, yahoo
@@ -97,6 +98,11 @@ def run(skip_universe: bool = False) -> int:
             "members": [{k: m.get(k) for k in MEMBER_FIELDS} for m in all_members],
         }
 
+    # Multi-file jobs: each returns {file_stem: payload} written under data/<job>/.
+    multi: dict[str, Callable[[], dict[str, dict]]] = {}
+    if all_members and all_close is not None:
+        multi["ontology"] = lambda: build_ontology(mk, raw, all_members, all_close)
+
     job_status: dict[str, dict] = {}
     for name, build in jobs.items():
         try:
@@ -104,6 +110,17 @@ def run(skip_universe: bool = False) -> int:
             size = write_json(DATA_DIR / f"{name}.json", payload)
             job_status[name] = {"ok": True, "bytes": size}
             logger.info("wrote %s.json (%d bytes)", name, size)
+        except Exception as e:  # noqa: BLE001 — isolate jobs
+            logger.exception("job %s failed", name)
+            job_status[name] = {"ok": False, "error": str(e)}
+    for name, build in multi.items():
+        try:
+            files = build()
+            ts = now_iso()
+            sizes = {stem: write_json(DATA_DIR / name / f"{stem}.json", {"updated_at": ts, **payload})
+                     for stem, payload in files.items()}
+            job_status[name] = {"ok": True, "bytes": sizes}
+            logger.info("wrote %s/ (%s)", name, sizes)
         except Exception as e:  # noqa: BLE001 — isolate jobs
             logger.exception("job %s failed", name)
             job_status[name] = {"ok": False, "error": str(e)}
