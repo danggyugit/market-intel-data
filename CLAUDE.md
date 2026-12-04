@@ -3,7 +3,7 @@
 ## 개요
 미국 시장 인텔리전스 데이터 파이프라인. 상시 켜진 맥북이 매일 수집·계산하고, 결과 JSON을
 `data/`에 커밋한다. 화면은 [aiquantlab-web](https://github.com/danggyugit/aiquantlab-web)
-(`/intel` 대시보드, `/ontology`, `/regime`)이 GitHub raw로 읽는다.
+(`/intel` 대시보드, `/ontology`, `/regime`, `/politics`)이 GitHub raw로 읽는다.
 
 ```
 맥북 launchd 07:40 KST → scripts/run_daily.sh → python -m mi.pipeline
@@ -32,7 +32,7 @@ mi/
 ├── io.py                # 원자적 JSON 쓰기, 크기 경고, NaN 처리
 ├── pipeline.py          # 일일 진입점: python -m mi.pipeline
 ├── collectors/          # 외부 소스별 수집기 (fred, yahoo, gpr=지정학 리스크, universe=S&P1500, listings=전체 상장+SEC SIC)
-└── analytics/           # 지표 계산 (macro, liquidity, markets, overheat, universe=2단 구성, sectors=SIC→GICS, factors=16요인, channels=경제적 경로 표, ontology=민감도·그래프·사건, analogs=국면·유사 국면·워크포워드 검증)
+└── analytics/           # 지표 계산 (macro, liquidity, markets, overheat, universe=2단 구성, sectors=SIC→GICS, factors=16요인, channels=경제적 경로 표, ontology=민감도·그래프·사건, analogs=국면·유사 국면·워크포워드 검증, news=불확실성·테마·헤드라인 해석)
 scripts/
 ├── run_daily.sh         # launchd가 호출: pull → pipeline → commit → push
 ├── install_mac.sh       # 맥북 1회 설치

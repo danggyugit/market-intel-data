@@ -8,6 +8,7 @@ still update.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 from collections.abc import Callable
@@ -20,10 +21,12 @@ from mi.analytics.liquidity import build_liquidity
 from mi.analytics.macro import build_macro
 from mi.analytics.factors import factor_panel
 from mi.analytics.markets import build_markets
+from mi.analytics.news import build_news
 from mi.analytics.ontology import build_ontology
 from mi.analytics.overheat import build_overheat
 from mi.analytics.universe import build_members
-from mi.collectors import fred, gpr, listings, universe, yahoo
+from mi import llm
+from mi.collectors import fred, gdelt, gnews, gpr, listings, universe, yahoo
 from mi.config import DATA_DIR, MARKET_TICKERS, unique_fred_ids
 from mi.io import now_iso, write_json
 
@@ -151,6 +154,37 @@ def run(skip_universe: bool = False) -> int:
         except Exception as e:  # noqa: BLE001 — isolate jobs
             logger.exception("job %s failed", name)
             job_status[name] = {"ok": False, "error": str(e)}
+
+    # News runs last: it reads the ontology files written above.
+    def _news() -> dict:
+        heads = gnews.fetch_all()
+        vol = gdelt.fetch_all()
+        prev_path = DATA_DIR / "news.json"
+        previous = None
+        if prev_path.exists():
+            try:
+                previous = json.loads(prev_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                previous = None
+        sources["gnews"] = {"stale": all(s for _, s in heads.values()),
+                            "headlines": sum(len(a) for a, _ in heads.values())}
+        sources["gdelt"] = {"stale": any(v.stale for v in vol.values()),
+                            "themes_ok": sum(1 for v in vol.values() if v.volume is not None and not v.stale)}
+        tickers = {m["ticker"] for m in (all_members or members or [])} or None
+        return build_news(
+            heads, vol, raw.get("USEPUINDXD"), gpr_data.ma7 if gpr_data else None,
+            DATA_DIR / "ontology", previous=previous, universe_tickers=tickers,
+            llm=llm.run_json if llm.available() else None, model=llm.model_name(),
+        )
+
+    try:
+        payload = {"updated_at": now_iso(), **_news()}
+        size = write_json(DATA_DIR / "news.json", payload)
+        job_status["news"] = {"ok": True, "bytes": size, "llm": payload.get("llm_error") is None}
+        logger.info("wrote news.json (%d bytes, llm error: %s)", size, payload.get("llm_error"))
+    except Exception as e:  # noqa: BLE001 — isolate jobs
+        logger.exception("job news failed")
+        job_status["news"] = {"ok": False, "error": str(e)}
 
     manifest = {
         "started_at": started,

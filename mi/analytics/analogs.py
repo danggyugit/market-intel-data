@@ -3,9 +3,10 @@ now, what worked after them, which stocks — and did this method work before?
 
 Method
 ------
-1. **State panel** — 25 weekly (Friday) features in 7 groups: growth and
+1. **State panel** — 31 weekly (Friday) features in 8 groups: growth and
    jobs, inflation, rates/policy, liquidity/credit, the stock market itself,
-   commodities/dollar and uncertainty. Monthly and weekly macro series are
+   commodities/dollar, uncertainty and market leadership (tech relative
+   strength, growth vs value, semiconductor trend and drawdown). Monthly and weekly macro series are
    shifted by their *release* lag, so each week only sees what had been
    published by then.
 2. **Distance** — each feature becomes a robust z-score (median / MAD).
@@ -67,6 +68,7 @@ GROUPS: dict[str, str] = {
     "market": "주식시장",
     "commodity": "원자재·달러",
     "uncertainty": "불확실성",
+    "leadership": "주도주 흐름",
 }
 
 
@@ -110,8 +112,17 @@ FEATURES: tuple[Feature, ...] = (
     Feature("dollar_6m", "달러 6개월 변화", "commodity", "%", "달러 인덱스"),
     Feature("epu", "경제정책 불확실성", "uncertainty", "pt", "뉴스 기반 EPU 30일 평균", 0),
     Feature("gpr", "지정학 리스크", "uncertainty", "pt", "GPR 지수 4주 평균", 0),
+    # Leadership: lets the analog search tell "leaders cracking" from "leaders running".
+    Feature("tech_rel_6m", "기술주 6개월 상대 성과", "leadership", "%p", "XLK 6개월 수익률 − S&P 500"),
+    Feature("tech_dd", "기술주 52주 고점 대비", "leadership", "%", "XLK가 고점에서 얼마나 내려왔나"),
+    Feature("growth_value_6m", "성장주 − 가치주 6개월", "leadership", "%", "IVW ÷ IVE 6개월 변화"),
+    Feature("semis_6m", "반도체 6개월 수익률", "leadership", "%", "S&P 1500 반도체·장비 동일가중"),
+    Feature("semis_dd", "반도체 52주 고점 대비", "leadership", "%", "반도체·장비 동일가중 지수의 고점 대비 낙폭"),
 )
 FEATURE_KEYS = [f.key for f in FEATURES]
+LEADERSHIP_KEYS = [f.key for f in FEATURES if f.group == "leadership"]
+MACRO_KEYS = [k for k in FEATURE_KEYS if k not in LEADERSHIP_KEYS]   # the original 26
+SEMI_INDUSTRIES = ("Semiconductors", "Semiconductor Materials & Equipment")
 
 # (key, yahoo symbol, label, group). Equity groups are judged vs the S&P 500.
 ASSETS: tuple[tuple[str, str, str, str], ...] = (
@@ -212,8 +223,14 @@ def state_panel(
     gpr_ma7: pd.Series | None = None,
     liq_score: pd.Series | None = None,
     heat_score: pd.Series | None = None,
+    core_close: pd.DataFrame | None = None,
+    members: list[dict] | None = None,
 ) -> pd.DataFrame:
-    """Weekly state features (columns = ``FEATURE_KEYS``)."""
+    """Weekly state features (columns = ``FEATURE_KEYS``).
+
+    ``core_close`` + ``members`` (GICS sub-industry) enable the semiconductor
+    features; without them those columns stay empty and are skipped.
+    """
     f = fred
     cols: dict[str, pd.Series] = {}
 
@@ -277,11 +294,38 @@ def state_panel(
     if gpr_ma7 is not None and not gpr_ma7.dropna().empty:
         cols["gpr"] = _wk(gpr_ma7).rolling(4, min_periods=2).mean()
 
+    # ── leadership
+    def wk_ret(sym: str, h: int = 26) -> pd.Series | None:
+        return _wk(mk[sym]).pct_change(h, fill_method=None) * 100 if sym in mk else None
+
+    if "XLK" in mk and not spx.empty:
+        cols["tech_rel_6m"] = wk_ret("XLK") - wk_ret("^GSPC")
+        xlk = mk["XLK"].dropna()
+        cols["tech_dd"] = _wk((xlk / xlk.rolling(252, min_periods=200).max() - 1) * 100)
+    if "IVW" in mk and "IVE" in mk:
+        cols["growth_value_6m"] = _wk(mk["IVW"] / mk["IVE"]).pct_change(26, fill_method=None) * 100
+    semis = semis_index(core_close, members)
+    if semis is not None:
+        cols["semis_6m"] = semis.pct_change(26, fill_method=None) * 100
+        cols["semis_dd"] = (semis / semis.rolling(52, min_periods=40).max() - 1) * 100
+
     panel = pd.DataFrame(cols).reindex(columns=FEATURE_KEYS)
     panel = panel.loc[panel.index >= pd.Timestamp("2005-01-01")]
     # Trim trailing weeks where the market itself has no data yet.
     last = spx.index.max() if not spx.empty else panel.index.max()
     return panel.loc[: last + pd.offsets.Week(weekday=4)]
+
+
+def semis_index(core_close: pd.DataFrame | None, members: list[dict] | None) -> pd.Series | None:
+    """Weekly equal-weight index of S&P 1500 semiconductor + equipment stocks."""
+    if core_close is None or not members:
+        return None
+    syms = [_sym(m) for m in members if _industry(m) in SEMI_INDUSTRIES and _sym(m) in core_close.columns]
+    if len(syms) < 5:
+        return None
+    w = core_close[syms].resample(WEEK).last()
+    idx = _eq_weight_index(w, syms)
+    return idx.where(w.notna().sum(axis=1) >= 5)
 
 
 # Features whose raw scale is skewed: compare in logs.
@@ -305,23 +349,27 @@ def robust_z(x: pd.DataFrame, upto: pd.Timestamp | None = None) -> pd.DataFrame:
     return ((x - med) / mad).clip(-4, 4)
 
 
-def _group_index() -> dict[str, list[int]]:
+def _group_index(keys: list[str] | None = None) -> dict[str, list[int]]:
+    """Group → column positions within ``keys`` (default: all features)."""
+    keys = keys or FEATURE_KEYS
+    group_of = {f.key: f.group for f in FEATURES}
     g: dict[str, list[int]] = {}
-    for i, f in enumerate(FEATURES):
-        g.setdefault(f.group, []).append(i)
+    for i, k in enumerate(keys):
+        g.setdefault(group_of[k], []).append(i)
     return g
 
 
-def distances(z: pd.DataFrame, target: pd.Series) -> pd.Series:
-    """Group-weighted RMS z distance of every row to ``target``."""
-    Z = z[FEATURE_KEYS].to_numpy(dtype=float)
-    t = target.reindex(FEATURE_KEYS).to_numpy(dtype=float)
+def distances(z: pd.DataFrame, target: pd.Series, keys: list[str] | None = None) -> pd.Series:
+    """Group-weighted RMS z distance of every row to ``target`` over ``keys``."""
+    keys = keys or FEATURE_KEYS
+    Z = z.reindex(columns=keys).to_numpy(dtype=float)
+    t = target.reindex(keys).to_numpy(dtype=float)
     d2 = (Z - t) ** 2
     present = ~np.isnan(d2)
     gsum = np.zeros(len(Z))
     gcnt = np.zeros(len(Z))
     with np.errstate(invalid="ignore", divide="ignore"):
-        for idx in _group_index().values():
+        for idx in _group_index(keys).values():
             sub = d2[:, idx]
             n = (~np.isnan(sub)).sum(axis=1)
             m = np.where(n > 0, np.nansum(sub, axis=1) / np.maximum(n, 1), np.nan)
@@ -488,6 +536,7 @@ def walk_forward(
     start: str = TEST_START,
     step: int = TEST_STEP,
     series: bool = True,
+    keys: list[str] | None = None,
 ) -> dict:
     """Re-run the method at past dates with only the data known then."""
     ind_fwd = forward_returns(ind_w, h) if ind_w is not None else None
@@ -507,7 +556,7 @@ def walk_forward(
         if z.loc[T].notna().mean() < MIN_FEATURE_SHARE:
             continue
         cand = z.loc[: T - pd.Timedelta(weeks=EXCLUDE_RECENT)]
-        eps = pick_episodes(distances(cand, z.loc[T]), n=k)
+        eps = pick_episodes(distances(cand, z.loc[T], keys), n=k)
         if len(eps) < 4:
             continue
         pred = sec_ex.reindex(eps).mean().to_numpy()
@@ -575,6 +624,66 @@ def _r(v, d: int):
     return None if v is None or (isinstance(v, float) and np.isnan(v)) else round(float(v), d)
 
 
+def recent_moves(
+    asset_w: pd.DataFrame,
+    stock_w: pd.DataFrame | None,
+    ind_w: pd.DataFrame | None,
+    ind_meta: dict[str, dict],
+    bench_w: pd.Series | None,
+    semis: pd.Series | None,
+) -> dict:
+    """What actually happened over the last 3 / 6 months (not a forecast)."""
+    out: dict = {"horizons": [13, 26]}
+    spx = asset_w["^GSPC"].dropna()
+
+    def back(s: pd.Series, h: int) -> float | None:
+        s = s.dropna()
+        if len(s) <= h:
+            return None
+        return float(s.iloc[-1] / s.iloc[-1 - h] - 1) * 100
+
+    rows = []
+    for key, sym, label, group in ASSETS:
+        if sym not in asset_w.columns or group not in ("index", "sector", "style"):
+            continue
+        r = {"key": key, "label": label, "group": group}
+        for h in (13, 26):
+            v = back(asset_w[sym], h)
+            if v is not None and group != "index":
+                v -= back(spx, h) or 0.0
+            r[str(h)] = _r(v, 1)
+        rows.append(r)
+    out["assets"] = rows
+
+    if ind_w is not None and bench_w is not None and not ind_w.empty:
+        b = {h: back(bench_w, h) or 0.0 for h in (13, 26)}
+        inds = []
+        for ind in ind_w.columns:
+            v26 = back(ind_w[ind], 26)
+            if v26 is None:
+                continue
+            v13 = back(ind_w[ind], 13)
+            inds.append({"name": ind, "sector": ind_meta.get(ind, {}).get("sector"),
+                         "members": ind_meta.get(ind, {}).get("members"),
+                         "13": _r(None if v13 is None else v13 - b[13], 1), "26": _r(v26 - b[26], 1)})
+        inds.sort(key=lambda r: -(r["26"] or 0))
+        out["industries_top"] = inds[:8]
+        out["industries_bottom"] = inds[-8:][::-1]
+
+    if semis is not None and semis.dropna().size > 60:
+        s = semis.dropna()
+        last52 = s.iloc[-52:]
+        peak = last52.idxmax()
+        out["semis"] = {
+            "peak_date": peak.strftime("%Y-%m-%d"),
+            "from_peak": _r((s.iloc[-1] / last52.max() - 1) * 100, 1),
+            "ret_13": _r(back(s, 13), 1),
+            "ret_26": _r(back(s, 26), 1),
+            "ret_52": _r(back(s, 52), 1),
+        }
+    return out
+
+
 # ── payload ─────────────────────────────────────────────────────
 def build_regime(
     mk: pd.DataFrame,
@@ -587,7 +696,7 @@ def build_regime(
     validate: bool = True,
 ) -> dict:
     """Everything the /regime page shows."""
-    raw = state_panel(mk, fred, gpr_ma7, liq_score, heat_score)
+    raw = state_panel(mk, fred, gpr_ma7, liq_score, heat_score, core_close, members)
     x = transform(raw)
     z = robust_z(x)
     now = z.index[-1]
@@ -678,6 +787,7 @@ def build_regime(
     picks: list[dict] = []
     avoid: list[dict] = []
     stock_w = ind_fwd = bench_w = ind_w = None
+    ind_meta: dict[str, dict] = {}
     ind_of: dict[str, str] = {}
     meta_by_sym: dict[str, dict] = {}
     if core_close is not None and members:
@@ -731,12 +841,22 @@ def build_regime(
     validation: dict = {}
     if validate:
         validation = walk_forward(x, asset_w, stock_w, ind_w, ind_of, bench_w)
+        # Before/after the leadership group, same settings — shown side by side.
+        keep = ("sector_ic", "sector_spread", "picks", "avoid", "spx_pred_corr", "spx_direction_hit", "tests")
+        old = walk_forward(x, asset_w, stock_w, ind_w, ind_of, bench_w, series=False, keys=MACRO_KEYS)
+        validation["feature_sets"] = [
+            {"label": f"거시 지표 {len(MACRO_KEYS)}개 (이전 방식)", **{k_: old.get(k_) for k_ in keep}},
+            {"label": f"거시 + 주도주 흐름 {len(FEATURE_KEYS)}개 (현재)", **{k_: validation.get(k_) for k_ in keep}},
+        ]
         # Same test with other settings, so one lucky setting cannot pass for skill.
         validation["variants"] = [
             {k_: v for k_, v in walk_forward(x, asset_w, stock_w, ind_w, ind_of, bench_w, h=h, k=k, series=False).items()
              if k_ in ("horizon_weeks", "episodes", "sector_ic", "sector_spread", "picks", "avoid", "spx_pred_corr")}
             for k, h in ((8, 13), (20, 13), (20, 26))
         ]
+
+    recent = recent_moves(asset_w, stock_w, ind_w, ind_meta, bench_w,
+                          semis_index(core_close, members))
 
     # Distance of every past week to now, for the timeline chart.
     timeline = [[d.strftime("%Y-%m-%d"), round(float(v), 2)] for d, v in dist.dropna().items()]
@@ -765,8 +885,9 @@ def build_regime(
         "picks": picks,
         "avoid": avoid,
         "validation": validation,
+        "recent": recent,
         "method": (
-            f"상태 변수 {len(FEATURES)}개(7개 그룹)를 매주 '당시 발표된 값'으로 기록하고, 중앙값·MAD로 표준화한 뒤 "
+            f"상태 변수 {len(FEATURES)}개({len(GROUPS)}개 그룹)를 매주 '당시 발표된 값'으로 기록하고, 중앙값·MAD로 표준화한 뒤 "
             f"그룹별 동일 가중 거리로 지금과 가장 가까운 과거 주를 찾습니다. 가까운 순서대로 서로 {EPISODE_GAP}주 이상 "
             f"떨어진 {N_EPISODES}개 시점을 '유사 국면'으로 쓰고, 최근 {EXCLUDE_RECENT}주는 제외합니다. "
             f"섹터·스타일은 S&P 500 대비, 산업·종목은 S&P 1500 동일가중 대비 초과수익입니다. "

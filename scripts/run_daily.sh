@@ -10,7 +10,14 @@ exec >>"logs/daily_$(date +%Y%m%d).log" 2>&1
 echo "=== start $(date '+%F %T %Z') ==="
 
 # launchd starts with a bare PATH; add Homebrew locations.
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+# Optional local settings (never committed): CLAUDE_CODE_OAUTH_TOKEN from
+# `claude setup-token` for the headless news reading, MI_LLM_MODEL, MI_LLM=0 ...
+ENV_FILE="$HOME/.config/market-intel/env"
+if [ -f "$ENV_FILE" ]; then
+  set -a; . "$ENV_FILE"; set +a
+fi
 BRANCH="${MI_BRANCH:-main}"
 
 git pull --rebase --autostash -q origin "$BRANCH" || echo "WARN: git pull failed, continuing with local copy"

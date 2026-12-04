@@ -123,3 +123,36 @@ def test_build_regime_end_to_end():
     assert v["tests"] > 100 and len(v["variants"]) == 3
     # Random data: no real skill should show up.
     assert abs(v["sector_ic"]["mean"]) < 0.15
+
+
+def test_distance_can_use_feature_subset():
+    idx = _weekly_index(2)
+    z = pd.DataFrame(0.0, index=idx, columns=A.FEATURE_KEYS)
+    z.iloc[1, A.FEATURE_KEYS.index("tech_dd")] = 3.0     # only a leadership feature differs
+    assert A.distances(z, z.iloc[0]).iloc[1] > 0
+    assert A.distances(z, z.iloc[0], A.MACRO_KEYS).iloc[1] == 0
+    assert len(A.MACRO_KEYS) == 26 and set(A.LEADERSHIP_KEYS) <= set(A.FEATURE_KEYS)
+
+
+def test_semis_index_needs_members():
+    days = pd.bdate_range("2020-01-01", periods=400)
+    close = pd.DataFrame({f"C{i}": np.linspace(10, 20 + i, 400) for i in range(6)}, index=days)
+    members = [{"ticker": f"C{i}", "yahoo": f"C{i}", "sub_industry": "Semiconductors"} for i in range(6)]
+    s = A.semis_index(close, members)
+    assert s is not None and s.dropna().iloc[-1] > 1.5
+    assert A.semis_index(close, members[:3]) is None
+    assert A.semis_index(None, members) is None
+
+
+def test_build_regime_reports_recent_and_feature_sets():
+    mk, fred, stocks, members = _synthetic_inputs()
+    for i in range(6):   # add a semiconductor industry so the semis features exist
+        members[i]["industry"] = "Semiconductors"
+    out = A.build_regime(mk, fred, None, None, None, core_close=stocks, members=members, validate=True)
+    keys = {f["key"] for f in out["features"] if f["value"] is not None}
+    assert {"tech_rel_6m", "growth_value_6m", "semis_6m", "semis_dd"} <= keys
+    r = out["recent"]
+    assert {a["key"] for a in r["assets"]} >= {"spx", "XLK", "value"}
+    assert r["industries_top"] and r["semis"]["peak_date"]
+    labels = [fs["label"] for fs in out["validation"]["feature_sets"]]
+    assert len(labels) == 2 and "이전" in labels[0]

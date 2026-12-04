@@ -36,15 +36,17 @@ launchctl kickstart gui/$(id -u)/com.marketintel.daily          # 지금 바로 
 tail -f logs/daily_$(date +%Y%m%d).log                          # 로그 보기
 ```
 
-## 4. Claude Code 헤드리스 (정치·뉴스 분석 단계에서 사용)
+## 4. Claude Code 헤드리스 (정치·뉴스 해석)
 
 ```bash
 claude --version                       # 설치 확인 (없으면 공식 문서대로 설치)
-claude setup-token                     # 무인 실행용 장기 토큰 발급
+cd ~/market-intel-data
+bash scripts/setup_claude.sh           # 로그인 → 장기 토큰 붙여넣기 → 시험 호출 "OK"
 ```
 
-발급된 토큰은 레포가 아니라 `~/.config/market-intel/env` 같은 로컬 파일에 저장하고,
-`run_daily.sh`가 읽도록 합니다 (해당 단계에서 스크립트에 추가 예정). **토큰은 절대 커밋하지 마세요.**
+토큰은 `~/.config/market-intel/env`(권한 600)에만 저장되고 `run_daily.sh`가 실행 때 읽습니다. **레포에는 절대 커밋하지 마세요.**
+이 설정이 없으면 정치·뉴스 페이지의 지수·헤드라인은 정상이고 "오늘의 해석"만 빠집니다.
+해석은 Claude 구독 사용량을 하루 한 번(약 1분) 씁니다. 끄려면 env 파일에 `MI_LLM=0`.
 
 ## (선택) 밖에서 점검
 
