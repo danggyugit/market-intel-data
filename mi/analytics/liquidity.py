@@ -22,6 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from mi.analytics.stats import erf, rolling_percentile
 from mi.io import series_points
 
 WEEK = "W-WED"
@@ -102,36 +103,15 @@ def component_panel(raw: dict[str, pd.Series]) -> pd.DataFrame:
     return panel.loc[: nl.index.max()]
 
 
-def rolling_percentile(s: pd.Series, window: int = WINDOW_WEEKS, min_periods: int = MIN_WEEKS) -> pd.Series:
-    """Percentile (0-100) of each value within its trailing window."""
-    def _rank(a: np.ndarray) -> float:
-        a = a[~np.isnan(a)]
-        if len(a) < min_periods:
-            return np.nan
-        return float((a <= a[-1]).mean() * 100)
-
-    return s.rolling(window, min_periods=min_periods).apply(_rank, raw=True)
-
-
-def _erf(x: pd.Series) -> pd.Series:
-    """Vectorised error function (Abramowitz-Stegun 7.1.26, |err| < 1.5e-7)."""
-    a = x.to_numpy(dtype=float)
-    sign = np.sign(a)
-    a = np.abs(a)
-    t = 1.0 / (1.0 + 0.3275911 * a)
-    poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))))
-    return pd.Series(sign * (1 - poly * np.exp(-a * a)), index=x.index)
-
-
 def score_panel(panel: pd.DataFrame) -> pd.DataFrame:
     """Oriented percentile per component (100 = most loosening)."""
     out = {}
     for c in COMPONENTS:
         if c.scale == "zscore":
             # Standard normal CDF: z=0 → 50, z=-1 → 84 (for "low" = loosening).
-            p = 50 * (1 + _erf(panel[c.key] / np.sqrt(2)))
+            p = 50 * (1 + erf(panel[c.key] / np.sqrt(2)))
         else:
-            p = rolling_percentile(panel[c.key])
+            p = rolling_percentile(panel[c.key], WINDOW_WEEKS, MIN_WEEKS)
         out[c.key] = p if c.loosening_when == "high" else 100 - p
     return pd.DataFrame(out)
 

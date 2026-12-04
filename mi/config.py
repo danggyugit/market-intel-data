@@ -106,3 +106,64 @@ def unique_fred_ids() -> list[str]:
     for s in FRED_SERIES:
         seen.setdefault(s.fred_id, None)
     return list(seen)
+
+
+# ── Yahoo Finance (fetched on the MacBook: residential IP) ──────────────
+YAHOO_START = "2005-01-01"
+
+
+@dataclass(frozen=True)
+class Ticker:
+    """One Yahoo Finance instrument shown on the dashboard."""
+
+    slug: str
+    symbol: str
+    label: str
+    group: str
+    unit: str = ""
+
+
+MARKET_GROUPS: dict[str, str] = {
+    "index": "주요 지수",
+    "volatility": "변동성",
+    "commodity": "원자재",
+    "fx": "환율·달러",
+    "sector": "섹터 ETF",
+    "style": "스타일",
+}
+
+MARKET_TICKERS: tuple[Ticker, ...] = (
+    Ticker("spx", "^GSPC", "S&P 500", "index"),
+    Ticker("ndx", "^NDX", "나스닥 100", "index"),
+    Ticker("rut", "^RUT", "러셀 2000", "index"),
+    Ticker("dji", "^DJI", "다우존스", "index"),
+    Ticker("vix", "^VIX", "VIX", "volatility"),
+    Ticker("vix3m", "^VIX3M", "VIX 3개월", "volatility"),
+    Ticker("wti", "CL=F", "WTI 원유", "commodity", "$/bbl"),
+    Ticker("brent", "BZ=F", "브렌트유", "commodity", "$/bbl"),
+    Ticker("natgas", "NG=F", "천연가스", "commodity", "$/MMBtu"),
+    Ticker("gold", "GC=F", "금", "commodity", "$/oz"),
+    Ticker("silver", "SI=F", "은", "commodity", "$/oz"),
+    Ticker("copper", "HG=F", "구리", "commodity", "$/lb"),
+    Ticker("corn", "ZC=F", "옥수수", "commodity", "¢/bu"),
+    Ticker("wheat", "ZW=F", "밀", "commodity", "¢/bu"),
+    Ticker("dxy", "DX-Y.NYB", "달러 인덱스 (DXY)", "fx"),
+    Ticker("usdkrw", "KRW=X", "원/달러", "fx", "원"),
+    Ticker("usdjpy", "JPY=X", "엔/달러", "fx", "엔"),
+    Ticker("eurusd", "EURUSD=X", "달러/유로", "fx", "$"),
+    Ticker("xlk", "XLK", "기술", "sector"),
+    Ticker("xlc", "XLC", "커뮤니케이션", "sector"),
+    Ticker("xly", "XLY", "경기소비재", "sector"),
+    Ticker("xlp", "XLP", "필수소비재", "sector"),
+    Ticker("xlf", "XLF", "금융", "sector"),
+    Ticker("xlv", "XLV", "헬스케어", "sector"),
+    Ticker("xli", "XLI", "산업재", "sector"),
+    Ticker("xle", "XLE", "에너지", "sector"),
+    Ticker("xlb", "XLB", "소재", "sector"),
+    Ticker("xlu", "XLU", "유틸리티", "sector"),
+    Ticker("xlre", "XLRE", "부동산", "sector"),
+    Ticker("sphb", "SPHB", "고베타 (SPHB)", "style"),
+    Ticker("splv", "SPLV", "저변동성 (SPLV)", "style"),
+    Ticker("rsp", "RSP", "S&P 500 동일가중", "style"),
+    Ticker("spy", "SPY", "S&P 500 ETF", "style"),
+)

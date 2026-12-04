@@ -20,6 +20,7 @@
 - **발표 지연 반영.** 월간·주간 지표는 실제 발표 시점 이후에만 사용 (`liquidity.py: PUBLICATION_LAG`).
   과거 이력에 미래 정보가 섞이면 안 된다.
 - 한 작업이 실패해도 다른 출력은 갱신되어야 한다. 실패한 출력은 전날 파일 유지 + `_manifest.json`에 기록.
+- **Yahoo(yfinance) 수집은 맥북에서만.** 데이터센터 IP는 Yahoo가 막는다 (stock-dashboard에서 겪은 문제).
 - 수집 실패 시 로컬 캐시(`.cache/`)로 대체하고 `stale: true` 표시. 오래된 데이터를 조용히 보여주지 않는다.
 
 ## 구조
@@ -28,8 +29,8 @@ mi/
 ├── config.py            # 경로 · FRED 시리즈 레지스트리 (새 지표는 여기 한 줄 추가)
 ├── io.py                # 원자적 JSON 쓰기, 크기 경고, NaN 처리
 ├── pipeline.py          # 일일 진입점: python -m mi.pipeline
-├── collectors/          # 외부 소스별 수집기 (fred.py, …)
-└── analytics/           # 지표 계산 (macro.py, liquidity.py, …)
+├── collectors/          # 외부 소스별 수집기 (fred.py, yahoo.py, universe.py)
+└── analytics/           # 지표 계산 (macro, liquidity, markets, overheat, stats)
 scripts/
 ├── run_daily.sh         # launchd가 호출: pull → pipeline → commit → push
 ├── install_mac.sh       # 맥북 1회 설치

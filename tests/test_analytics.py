@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from mi.analytics import liquidity as liq
+from mi.analytics.stats import rolling_percentile
 from mi.analytics.macro import apply_transform, build_card, percentile_rank
 from mi.collectors.fred import parse_csv
 from mi.config import Series
@@ -65,7 +66,7 @@ def test_publication_lag_shifts_m2() -> None:
 
 def test_rolling_percentile_bounds() -> None:
     s = pd.Series(np.arange(400.0))
-    p = liq.rolling_percentile(s, window=200, min_periods=50)
+    p = rolling_percentile(s, window=200, min_periods=50)
     assert p.iloc[:49].isna().all()
     assert p.dropna().between(0, 100).all()
     assert p.iloc[-1] == 100.0
@@ -94,3 +95,44 @@ def test_build_liquidity_end_to_end() -> None:
     assert out["regime_label"]
     assert len(out["components"]) == len(liq.COMPONENTS)
     assert out["net_liquidity"]["history"]
+
+
+# ── phase 2: markets / overheat ─────────────────────────────
+
+from mi.analytics import overheat as oh  # noqa: E402
+from mi.analytics.markets import period_returns  # noqa: E402
+
+
+def test_period_returns_ytd() -> None:
+    idx = pd.bdate_range("2025-12-01", "2026-02-27")
+    s = pd.Series(100.0, index=idx)
+    s.loc["2026-01-01":] = 110.0
+    r = period_returns(s)
+    assert r["ytd"] == pytest.approx(10.0)
+    assert r["1d"] == pytest.approx(0.0)
+
+
+def test_buffett_uses_only_released_quarters() -> None:
+    spx = pd.Series(100.0, index=pd.bdate_range("2024-01-01", "2024-12-31"))
+    spx.loc["2024-07-01":] = 120.0
+    eq = pd.Series([50_000_000.0, 60_000_000.0], index=pd.to_datetime(["2024-01-01", "2024-04-01"]))
+    gdp = pd.Series([25_000.0, 25_000.0], index=pd.to_datetime(["2024-01-01", "2024-04-01"]))
+    b = oh.buffett_indicator(spx, eq, gdp)
+    # Q2 (anchor Jun 30) is unpublished until mid-September: July still uses Q1 scaled by SPX.
+    assert b.loc["2024-07-15"] == pytest.approx(50_000 / 25_000 * 100 * 1.2)
+    # Q2 published by October; SPX is 20% above its Jun 30 anchor.
+    assert b.loc["2024-10-01"] == pytest.approx(60_000 / 25_000 * 100 * 1.2)
+
+
+def test_breadth_fraction() -> None:
+    idx = pd.bdate_range("2020-01-01", periods=300)
+    up = np.linspace(1, 2, 300)
+    u = pd.DataFrame({f"S{i}": (up if i < 300 else up[::-1]) for i in range(400)}, index=idx)
+    b = oh.breadth(u).dropna()
+    assert b["above200"].iloc[-1] == pytest.approx(75.0)
+
+
+def test_overheat_levels() -> None:
+    assert oh.level(85)[1] == "극단적 과열"
+    assert oh.level(50)[1] == "다소 뜨거움"
+    assert oh.level(5)[1] == "공포"
