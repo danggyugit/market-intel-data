@@ -866,7 +866,9 @@ def build_regime(
     ]
 
     return {
-        "asof": now.strftime("%Y-%m-%d"),
+        # Week bins are labelled by their Friday, which can be in the future
+        # on a weekend run: report the last market day actually observed.
+        "asof": min(now, spx_daily.index[-1]).strftime("%Y-%m-%d"),
         "groups": [{"key": k, "label": v} for k, v in GROUPS.items()],
         "features": feats,
         "quadrant": None if q_now is None else {
