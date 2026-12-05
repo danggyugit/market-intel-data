@@ -73,6 +73,19 @@ def _download(
     return out
 
 
+MIN_CACHED_ROWS = 60
+REBASE_TOL = 0.01
+
+
+def _rebased(fresh: pd.Series, old: pd.Series) -> bool:
+    """True when fresh and cached adjusted closes disagree on shared days."""
+    both = pd.concat([fresh, old], axis=1, keys=["f", "o"], sort=True).dropna()
+    if both.empty:
+        return False
+    first = both.iloc[0]
+    return bool(abs(first["f"] / first["o"] - 1) > REBASE_TOL)
+
+
 def _cache_path(cache_dir: Path, name: str, field: str) -> Path:
     # Closes keep the bare name for backward compatibility with existing caches.
     return cache_dir / (f"{name}.pkl" if field == "Close" else f"{name}.{field}.pkl")
@@ -99,10 +112,13 @@ def panels(
         f: (pd.read_pickle(p) if (p := _cache_path(cache_dir, name, f)).exists() else pd.DataFrame())
         for f in fields
     }
-    # A symbol is "known" only if every requested field has it cached.
+    # A symbol is "known" only if every requested field has a real cached
+    # history. A column with a handful of rows means an earlier full download
+    # failed and only short refreshes landed: fetch its full history again.
     known_set = set(symbols)
     for f in fields:
-        known_set &= set(cached[f].columns)
+        c = cached[f]
+        known_set &= set(c.columns[c.notna().sum() >= MIN_CACHED_ROWS]) if not c.empty else set()
     missing = [s for s in symbols if s not in known_set]
     known = [s for s in symbols if s in known_set]
 
@@ -114,6 +130,20 @@ def panels(
         logger.info("yahoo %s: refresh %d symbols (%dd)", name, len(known), refresh_days)
         parts.append(_download(known, None, f"{refresh_days}d", chunk, pause, fields))
 
+    # Adjusted prices shift backwards after a split or dividend: if the fresh
+    # window disagrees with the cache on overlapping days, refetch that symbol.
+    if known and parts and "Close" in fields and not parts[-1]["Close"].empty:
+        fresh_c, old_c = parts[-1]["Close"], cached["Close"]
+        drift = [s for s in known if s in fresh_c and s in old_c
+                 and _rebased(fresh_c[s], old_c[s])]
+        if drift:
+            logger.info("yahoo %s: adjusted history changed for %s; refetching", name, drift)
+            full = _download(drift, start, None, chunk, pause, fields)
+            parts.append(full)
+            got = [s for s in drift if s in full["Close"].columns and full["Close"][s].notna().any()]
+            for f in fields:  # keep the old history for any that failed again
+                cached[f] = cached[f].drop(columns=got, errors="ignore")
+
     out: dict[str, pd.DataFrame] = {}
     got_any = False
     for f in fields:
@@ -122,7 +152,7 @@ def panels(
             out[f] = cached[f].reindex(columns=symbols)
             continue
         got_any = True
-        fresh = pd.concat(fresh_parts, axis=1)
+        fresh = pd.concat(fresh_parts[::-1], axis=1)  # later (full re-fetch) parts win
         fresh = fresh.loc[:, ~fresh.columns.duplicated()]
         # Splice: fresh values overwrite cached ones on overlapping dates.
         panel = fresh.combine_first(cached[f]) if not cached[f].empty else fresh

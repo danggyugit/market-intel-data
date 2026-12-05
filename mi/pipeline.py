@@ -24,6 +24,7 @@ from mi.analytics.markets import build_markets
 from mi.analytics.news import build_news
 from mi.analytics.ontology import build_ontology
 from mi.analytics.overheat import build_overheat
+from mi.analytics.synthesis import build_synthesis
 from mi.analytics.universe import build_members
 from mi import llm
 from mi.collectors import fred, gdelt, gnews, gpr, listings, universe, yahoo
@@ -185,6 +186,17 @@ def run(skip_universe: bool = False) -> int:
     except Exception as e:  # noqa: BLE001 — isolate jobs
         logger.exception("job news failed")
         job_status["news"] = {"ok": False, "error": str(e)}
+
+    # Synthesis last: it reads every file above and logs today's signals.
+    try:
+        today = pd.Timestamp.now(tz="Asia/Seoul").strftime("%Y-%m-%d")
+        payload = {"updated_at": now_iso(),
+                   **build_synthesis(mk, DATA_DIR, DATA_DIR / "signals" / "history.jsonl", today)}
+        size = write_json(DATA_DIR / "synthesis.json", payload)
+        job_status["synthesis"] = {"ok": True, "bytes": size}
+    except Exception as e:  # noqa: BLE001 — isolate jobs
+        logger.exception("job synthesis failed")
+        job_status["synthesis"] = {"ok": False, "error": str(e)}
 
     manifest = {
         "started_at": started,
