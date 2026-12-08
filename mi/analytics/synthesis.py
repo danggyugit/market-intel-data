@@ -35,8 +35,8 @@ logger = logging.getLogger(__name__)
 
 SIGNALS = ("recent", "factors", "news", "analog")
 SIGNAL_INFO = {
-    "recent": {"label": "최근 흐름", "desc": "최근 3개월 S&P 500 대비 실제 성과", "kind": "사실"},
-    "factors": {"label": "요인 바람", "desc": "최근 4주 금리·유가·달러·스타일 등 요인 변화가 이 섹터에 준 영향 (온톨로지)", "kind": "측정된 관계"},
+    "recent": {"label": "최근 흐름", "desc": "최근 3개월 S&P 500 대비 실제 성과", "kind": "사실 · 예측력 없음"},
+    "factors": {"label": "요인 바람", "desc": "최근 4주 금리·유가·달러·스타일 등 요인 변화가 이 섹터에 준 영향 (온톨로지)", "kind": "측정된 관계 · 예측력 없음"},
     "news": {"label": "뉴스 해석", "desc": "오늘 AI가 읽은 뉴스 충격을 온톨로지로 계산한 S&P 500 대비 영향", "kind": "AI 해석 · 미검증"},
     "analog": {"label": "과거 유사 국면", "desc": "닮은 과거 시점 이후 6개월 S&P 500 대비 평균", "kind": "예측력 없음으로 검증됨"},
 }
@@ -163,11 +163,13 @@ def headline(rows: list[dict], ctx: dict) -> list[str]:
     down = [r for r in rows if r["agree"] == "down"]
     mixed = [r for r in rows if r["agree"] == "mixed"]
     if up:
-        out.append("최근 흐름·요인·뉴스가 모두 우호적: " + ", ".join(SECTOR_KO.get(r["sector"], r["sector"]) for r in up))
+        out.append("최근 흐름·요인·뉴스 모두 강세: " + ", ".join(SECTOR_KO.get(r["sector"], r["sector"]) for r in up))
     if down:
-        out.append("모두 불리: " + ", ".join(SECTOR_KO.get(r["sector"], r["sector"]) for r in down))
+        out.append("모두 약세: " + ", ".join(SECTOR_KO.get(r["sector"], r["sector"]) for r in down))
     if mixed and not up and not down:
-        out.append("모든 섹터에서 신호가 엇갈립니다 — 한 방향으로 확신할 근거가 약한 장입니다.")
+        out.append("모든 섹터에서 신호가 엇갈립니다.")
+    if up or down:
+        out.append("※ 지금의 흐름을 요약한 것입니다. 2008년 이후 검증에서 이 신호들로 다음 1~3개월 섹터 성과를 맞히지 못했습니다.")
     return out
 
 
@@ -232,8 +234,15 @@ def evaluate(path: Path, mk: pd.DataFrame, horizons: tuple[int, ...] = EVAL_HORI
     return out
 
 
-def build_synthesis(mk: pd.DataFrame, data_dir: Path, log_path: Path, today: str) -> dict:
+def build_synthesis(mk: pd.DataFrame, data_dir: Path, log_path: Path, today: str,
+                    fx: pd.DataFrame | None = None) -> dict:
     rows, ctx = sector_signals(mk, data_dir)
+    backtest = None
+    try:
+        from mi.analytics.signal_backtest import run as run_backtest
+        backtest = run_backtest(mk, fx)
+    except Exception:  # noqa: BLE001 — the table still ships without it
+        logger.exception("signal backtest failed")
     n_dates = append_log(log_path, today, rows)
     ev = evaluate(log_path, mk)
     logger.info("synthesis: %d sectors, signal log %d dates", len(rows), n_dates)
@@ -245,10 +254,11 @@ def build_synthesis(mk: pd.DataFrame, data_dir: Path, log_path: Path, today: str
         "deadband": DEADBAND,
         "sectors": rows,
         "evaluation": ev,
+        "backtest": backtest,
         "method": (
-            "섹터마다 성격이 다른 네 신호를 나란히 둡니다. 하나의 점수로 합치지 않는 이유: 두 신호(뉴스 해석·과거 유사 국면)는 "
-            "검증되지 않았거나 예측력이 없는 것으로 검증됐기 때문입니다. '일치'는 사실·측정·해석 세 신호(과거 유사 국면 제외)가 "
-            "같은 방향일 때만 표시합니다. 모든 신호는 매일 기록되며, 기록이 충분히 쌓이면(약 2개월) 각 신호가 이후 4주·13주 "
-            "섹터 성과를 맞혔는지 순위 상관으로 공개합니다."
+            "섹터마다 성격이 다른 네 신호를 나란히 둡니다. 이 표는 '지금 어디가 강하고 약한가'를 요약하는 것이지 "
+            "다음에 오를 섹터를 고르는 도구가 아닙니다. 2008년 이후 매주, 그 시점까지의 데이터만으로 최근 흐름·요인 바람을 계산해 "
+            "다음 4주·13주 섹터 성과와 비교한 결과 어느 신호도 우연 이상으로 맞히지 못했습니다(아래 검증). 뉴스 해석은 과거 기록이 "
+            "없어 매일 기록 중이며, 기록이 쌓이면 같은 방식으로 검증해 공개합니다."
         ),
     }

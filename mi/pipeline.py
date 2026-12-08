@@ -191,7 +191,8 @@ def run(skip_universe: bool = False) -> int:
     try:
         today = pd.Timestamp.now(tz="Asia/Seoul").strftime("%Y-%m-%d")
         payload = {"updated_at": now_iso(),
-                   **build_synthesis(mk, DATA_DIR, DATA_DIR / "signals" / "history.jsonl", today)}
+                   **build_synthesis(mk, DATA_DIR, DATA_DIR / "signals" / "history.jsonl", today,
+                                     fx=factor_panel(mk, raw, gpr_data.ma7 if gpr_data else None))}
         size = write_json(DATA_DIR / "synthesis.json", payload)
         job_status["synthesis"] = {"ok": True, "bytes": size}
     except Exception as e:  # noqa: BLE001 — isolate jobs

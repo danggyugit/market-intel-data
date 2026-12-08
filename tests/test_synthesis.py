@@ -63,3 +63,17 @@ def test_evaluate_finds_perfect_signal(tmp_path, monkeypatch):
     assert ev["signals"]["recent"]["4"]["ic"] > 0.95
     assert ev["signals"]["news"]["4"]["ic"] < -0.95
     assert ev["signals"]["factors"]["4"] is None
+
+
+def test_backtest_detects_known_signal_and_not_noise():
+    from mi.analytics import signal_backtest as sb
+    rng = np.random.default_rng(1)
+    idx = pd.bdate_range("2006-01-02", "2012-12-31")
+    etfs = list(SECTOR_ETFS.values())
+    rets = pd.DataFrame(rng.normal(0, 0.01, (len(idx), len(etfs))), index=idx, columns=etfs)
+    mk = 100 * np.exp(rets.cumsum())
+    mk["^GSPC"] = 100 * np.exp(rets.mean(axis=1).cumsum())
+    fwd = sb.forward_excess(mk, 4)
+    assert sb._score(fwd.loc["2008":], fwd, 4)["ic"] > 0.99      # look-ahead = perfect
+    res = sb.run(mk, None, start="2008-01-01")
+    assert abs(res["signals"]["recent"]["4"]["all"]["ic"]) < 0.1  # random walk = nothing
